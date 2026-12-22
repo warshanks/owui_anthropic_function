@@ -246,7 +246,8 @@ class Pipe:
             default=True, description="Enable extended thinking (see the admin valve)."
         )
         EFFORT: str = Field(
-            default="", description="low, medium, high, xhigh or max (see the admin valve)."
+            default="",
+            description="low, medium, high, xhigh or max (see the admin valve).",
         )
         THINKING_DISPLAY: str = Field(
             default="", description="summarized or omitted (see the admin valve)."
@@ -254,7 +255,9 @@ class Pipe:
         ENABLE_PROMPT_CACHING: bool = Field(
             default=True, description="Enable automatic prompt caching."
         )
-        CACHE_TTL: str = Field(default="", description="Prompt cache lifetime: 5m or 1h.")
+        CACHE_TTL: str = Field(
+            default="", description="Prompt cache lifetime: 5m or 1h."
+        )
 
         @model_validator(mode="before")
         @classmethod
@@ -568,19 +571,19 @@ class Pipe:
         return [
             {"id": "claude-opus-5-5", "name": "claude-opus-5-5"},
             {"id": "claude-fable-5-2", "name": "claude-fable-5-2"},
-            #{"id": "claude-fable-5-1", "name": "claude-fable-5-1"},
-            #{"id": "claude-opus-5", "name": "claude-opus-5"},
+            # {"id": "claude-fable-5-1", "name": "claude-fable-5-1"},
+            # {"id": "claude-opus-5", "name": "claude-opus-5"},
             # {"id": "claude-fable-5", "name": "claude-fable-5"},
-            {"id": "claude-sonnet-5-5", "name": "claude-sonnet-5-5"},
-            #{"id": "claude-sonnet-5", "name": "claude-sonnet-5"},
+            # {"id": "claude-sonnet-5-5", "name": "claude-sonnet-5-5"},
+            # {"id": "claude-sonnet-5", "name": "claude-sonnet-5"},
             # {"id": "claude-opus-4-8", "name": "claude-opus-4-8"},
             # {"id": "claude-opus-4-6", "name": "claude-opus-4-6"},
             # {"id": "claude-sonnet-4-6", "name": "claude-sonnet-4-6"},
             {"id": "claude-haiku-5-5", "name": "claude-haiku-5-5"},
-            #{"id": "claude-haiku-4-5-20251001", "name": "claude-haiku-4-5"},
+            # {"id": "claude-haiku-4-5-20251001", "name": "claude-haiku-4-5"},
         ]
 
-    def pipes(self) -> List[dict]:
+    async def pipes(self) -> List[dict]:
         return self.get_anthropic_models()
 
     def supports_capability(self, model_name: str, capability: str) -> bool:
@@ -661,7 +664,10 @@ class Pipe:
         output_cost = (output_tokens / 1_000_000) * pricing["output"]
         web_search_cost = web_search_count * self.WEB_SEARCH_COST
         return round(
-            input_cost + cache_write_cost + cache_read_cost + output_cost
+            input_cost
+            + cache_write_cost
+            + cache_read_cost
+            + output_cost
             + web_search_cost,
             6,
         )
@@ -1265,14 +1271,19 @@ class Pipe:
         # duplicates a server tool declared above
         server_tool_names = {tool["name"] for tool in tools}
         replaced_tools = set().union(
-            *(self.OWUI_TOOLS_REPLACED_BY.get(name, set()) for name in server_tool_names)
+            *(
+                self.OWUI_TOOLS_REPLACED_BY.get(name, set())
+                for name in server_tool_names
+            )
         )
         owui_tools, tool_names = self._convert_owui_tools(
             body.get("tools"), replaced_tools, server_tool_names
         )
         if owui_tools:
             tools.extend(owui_tools)
-            print(f"Open WebUI tools for {model_name}: {', '.join(tool_names.values())}")
+            print(
+                f"Open WebUI tools for {model_name}: {', '.join(tool_names.values())}"
+            )
 
         # Convert to None if no tools
         tools = tools if tools else None
@@ -1594,7 +1605,9 @@ class Pipe:
                             # mid-stream (or before any output) — the stream
                             # ends normally, so surface it explicitly.
                             delta = getattr(event, "delta", None)
-                            stop_reason = getattr(delta, "stop_reason", None) or stop_reason
+                            stop_reason = (
+                                getattr(delta, "stop_reason", None) or stop_reason
+                            )
                             if stop_reason == "refusal":
                                 refused = True
                                 refusal_stop_details = getattr(
@@ -1636,7 +1649,8 @@ class Pipe:
                             separator = "\n\n" if reasoning_blocks else ""
                             reasoning_blocks += 1
                             yield self._delta(
-                                reasoning_content=separator + self.REDACTED_THINKING_NOTE,
+                                reasoning_content=separator
+                                + self.REDACTED_THINKING_NOTE,
                                 reasoning_details=[
                                     self._redacted_thinking_detail(
                                         event.content_block.data
@@ -1986,9 +2000,7 @@ class Pipe:
                                     sources.append(source["source"])
 
                                 if sources:
-                                    await event_emitter.emit_completion(
-                                        sources=sources
-                                    )
+                                    await event_emitter.emit_completion(sources=sources)
 
                                 # Reset for next block
                                 current_citations = []

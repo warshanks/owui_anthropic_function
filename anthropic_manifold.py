@@ -3,11 +3,11 @@ title: Anthropic Manifold Pipe
 authors: warshanks
 author_url: https://github.com/warshanks
 funding_url: https://github.com/warshanks
-version: 0.21.3
+version: 0.22.0
 license: MIT
 
-This pipe provides access to Anthropic's Claude models (Claude Fable 5.2,
-Opus 5.5, Sonnet 5.5, Haiku 5.5 and earlier) with support for:
+This pipe provides access to Anthropic's Claude models (Claude Opus 5.6,
+Sonnet 5.6, Fable 5.2, Haiku 5.5 and earlier) with support for:
 - Open WebUI tools (workspace tools, MCP servers, tool servers and builtins)
   through native function calling
 - Web search capabilities (dynamic result filtering on Claude 4.6+ models); the
@@ -24,8 +24,11 @@ Opus 5.5, Sonnet 5.5, Haiku 5.5 and earlier) with support for:
 - Per-user valves (including a user's own API key) layered over the admin's
 - Proper handling of redacted thinking and streaming requirements
 - Safety-classifier refusals surfaced instead of returning an empty response
-- Preserved-thinking prefix binding handled on Claude Fable 5.2, Claude Fable 5.1,
-  Claude Opus 5.5, Claude Sonnet 5.5 and Claude Haiku 5.5
+- Preserved-thinking prefix binding handled on Claude Opus 5.6, Claude Sonnet 5.6,
+  Claude Fable 5.2, Claude Fable 5.1, Claude Opus 5.5, Claude Sonnet 5.5 and
+  Claude Haiku 5.5
+- Claude Opus 5.6 and Sonnet 5.6 always think; turning thinking off sends their
+  lowest effort instead of a setting they reject
 - Claude Sonnet 5.5 "between tools" thinking (its lowest setting, since it rejects
   turning thinking off)
 - Optional fast mode on Claude Opus 5.5 and Claude Fable 5.2, with a fallback to
@@ -159,6 +162,8 @@ class Pipe:
                 "API level, so turning this off sends an explicit disabled config. "
                 "Sonnet 5.5 rejects disabled, so turning this off sends its lowest "
                 "setting, 'between tools', where it only thinks between tool calls. "
+                "Opus 5.6 and Sonnet 5.6 always think, so turning this off sends "
+                "effort 'low' (EFFORT is ignored) and hides the reasoning. "
                 "Fable 5.2, Opus 5.5, Fable 5.1 and Fable 5 always think (the API "
                 "rejects disabling it), so this valve has no effect there; lower "
                 "EFFORT instead."
@@ -167,11 +172,12 @@ class Pipe:
         EFFORT: str = Field(
             default="",
             description=(
-                "Effort level for adaptive-thinking models (Fable 5.2, Opus 5.5, "
+                "Effort level for adaptive-thinking models (Opus 5.6, Sonnet 5.6, "
+                "Fable 5.2, Opus 5.5, "
                 "Sonnet 5.5, Haiku 5.5, Fable 5.1, Opus 5, Fable 5, Sonnet 5, "
                 "Opus 4.8, Opus 4.6, Sonnet 4.6). One of: low, medium, high, xhigh, "
-                "max. Empty = API default (medium on Opus 5.5 and Haiku 5.5, high "
-                "elsewhere). "
+                "max. Empty = API default (medium on Opus 5.6, Sonnet 5.6, Opus 5.5 "
+                "and Haiku 5.5, high elsewhere). "
                 "'xhigh' is not supported on Opus 4.6 / Sonnet 4.6. It is only "
                 "sent when thinking is on, so it does not apply to Sonnet 5.5's "
                 "'between tools' setting."
@@ -185,9 +191,13 @@ class Pipe:
                 "the reasoning text for lower streaming latency (the Thoughts section "
                 "still appears, with a short note in place of the reasoning). "
                 "Defaults to 'summarized' so it's clear the model thought. "
-                "Note: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.1, Opus 5, "
+                "On Opus 5.6 and Sonnet 5.6 each summary arrives only once that "
+                "stretch of thinking ends, so expect a pause first. "
+                "Note: Opus 5.6, Sonnet 5.6, Fable 5.2, Opus 5.5, Sonnet 5.5, "
+                "Haiku 5.5, Fable 5.1, Opus 5, "
                 "Fable 5, Sonnet 5 and Opus 4.8 default to 'omitted' at the API "
-                "level; this valve overrides that. On Fable 5.2, Opus 5.5 and "
+                "level; this valve overrides that. On Opus 5.6, Sonnet 5.6, "
+                "Fable 5.2, Opus 5.5 and "
                 "Sonnet 5.5, 'omitted' also hides the short progress notes they "
                 "write between tool calls. You are billed for thinking "
                 "tokens either way."
@@ -198,7 +208,8 @@ class Pipe:
             description=(
                 "Run Claude Opus 5.5 and Claude Fable 5.2 in fast mode: up to 2.5x "
                 "faster output at twice the token price (Opus 5.5 $8/$40, Fable 5.2 "
-                "$16/$80 per MTok). Other models ignore it. Fast mode has its own "
+                "$16/$80 per MTok). Other models ignore it, Opus 5.6 included: the "
+                "Claude API doesn't offer fast mode on it yet. Fast mode has its own "
                 "rate limit; when it is out of capacity the request is retried at "
                 "standard speed. Changing speed starts a fresh prompt cache."
             ),
@@ -246,7 +257,8 @@ class Pipe:
             default=True, description="Enable extended thinking (see the admin valve)."
         )
         EFFORT: str = Field(
-            default="", description="low, medium, high, xhigh or max (see the admin valve)."
+            default="",
+            description="low, medium, high, xhigh or max (see the admin valve).",
         )
         THINKING_DISPLAY: str = Field(
             default="", description="summarized or omitted (see the admin valve)."
@@ -254,7 +266,9 @@ class Pipe:
         ENABLE_PROMPT_CACHING: bool = Field(
             default=True, description="Enable automatic prompt caching."
         )
-        CACHE_TTL: str = Field(default="", description="Prompt cache lifetime: 5m or 1h.")
+        CACHE_TTL: str = Field(
+            default="", description="Prompt cache lifetime: 5m or 1h."
+        )
 
         @model_validator(mode="before")
         @classmethod
@@ -288,13 +302,9 @@ class Pipe:
         self.MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5MB per image
         # Open WebUI shares one Pipe instance between every chat and user, so
         # the API client (which holds the API key) and the event emitter are
-        # created per request and passed along, never stored on self.
-        self.is_thinking = False
-        self.is_code_execution = False
-        self.code_execution_block_index = None
-        # Whether code execution blocks are rendered into the chat (only when
-        # the user asked for code execution — see _code_execution_declared).
-        self.show_code_execution = True
+        # created per request and passed along, never stored on self. The same
+        # goes for what a reply is currently showing (thinking, code output):
+        # several replies stream at once.
 
         # Centralized model capability configuration
         self.MODEL_CAPABILITIES = {
@@ -304,9 +314,11 @@ class Pipe:
             "web_search": {
                 "claude-fable-5-2",
                 "claude-fable-5-1",
+                "claude-opus-5-6",
                 "claude-opus-5-5",
                 "claude-opus-5",
                 "claude-fable-5",
+                "claude-sonnet-5-6",
                 "claude-sonnet-5-5",
                 "claude-haiku-5-5",
                 "claude-sonnet-5",
@@ -323,9 +335,11 @@ class Pipe:
             "web_fetch": {
                 "claude-fable-5-2",
                 "claude-fable-5-1",
+                "claude-opus-5-6",
                 "claude-opus-5-5",
                 "claude-opus-5",
                 "claude-fable-5",
+                "claude-sonnet-5-6",
                 "claude-sonnet-5-5",
                 "claude-haiku-5-5",
                 "claude-sonnet-5",
@@ -341,9 +355,11 @@ class Pipe:
             "code_execution": {
                 "claude-fable-5-2",
                 "claude-fable-5-1",
+                "claude-opus-5-6",
                 "claude-opus-5-5",
                 "claude-opus-5",
                 "claude-fable-5",
+                "claude-sonnet-5-6",
                 "claude-sonnet-5-5",
                 "claude-haiku-5-5",
                 "claude-sonnet-5",
@@ -369,9 +385,11 @@ class Pipe:
             "dynamic_web_tools": {
                 "claude-fable-5-2",
                 "claude-fable-5-1",
+                "claude-opus-5-6",
                 "claude-opus-5-5",
                 "claude-opus-5",
                 "claude-fable-5",
+                "claude-sonnet-5-6",
                 "claude-sonnet-5-5",
                 "claude-haiku-5-5",
                 "claude-sonnet-5",
@@ -384,9 +402,11 @@ class Pipe:
             "thinking": {
                 "claude-fable-5-2",
                 "claude-fable-5-1",
+                "claude-opus-5-6",
                 "claude-opus-5-5",
                 "claude-opus-5",
                 "claude-fable-5",
+                "claude-sonnet-5-6",
                 "claude-sonnet-5-5",
                 "claude-haiku-5-5",
                 "claude-sonnet-5",
@@ -411,9 +431,11 @@ class Pipe:
         self.ADAPTIVE_THINKING_MODELS = {
             "claude-fable-5-2",
             "claude-fable-5-1",
+            "claude-opus-5-6",
             "claude-opus-5-5",
             "claude-opus-5",
             "claude-fable-5",
+            "claude-sonnet-5-6",
             "claude-sonnet-5-5",
             "claude-haiku-5-5",
             "claude-sonnet-5",
@@ -435,10 +457,12 @@ class Pipe:
         self.THINKING_ON_BY_DEFAULT_MODELS = {
             "claude-fable-5-2",
             "claude-fable-5-1",
+            "claude-opus-5-6",
             "claude-opus-5-5",
             "claude-opus-5",
             "claude-fable-5",
             "claude-haiku-5-5",
+            "claude-sonnet-5-6",
             "claude-sonnet-5",
         }
 
@@ -448,8 +472,20 @@ class Pipe:
         self.THINKING_ALWAYS_ON_MODELS = {
             "claude-fable-5-2",
             "claude-fable-5-1",
+            "claude-opus-5-6",
             "claude-opus-5-5",
             "claude-fable-5",
+            "claude-sonnet-5-6",
+        }
+
+        # Always-on models where ENABLE_THINKING=False is sent as effort "low",
+        # the closest thing to off: the API's own 400 for a disabled config
+        # says to use it. Sonnet 5.5 users with thinking off would otherwise
+        # jump from between_tools to medium effort by switching to Sonnet 5.6.
+        # The older always-on models keep the API's default effort.
+        self.THINKING_OFF_LOW_EFFORT_MODELS = {
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
         }
 
         # Models that reject `{"type": "disabled"}` but offer a lowest setting
@@ -463,14 +499,17 @@ class Pipe:
         # message, the system prompt, the tool list) invalidates every later
         # block, and replaying one is rejected with a 400 ("The block is bound
         # to a different conversation") on accounts created on or after
-        # 2026-08-31, and on every account for Fable 5.2. Open WebUI lets
+        # 2026-08-31, and on every account for Fable 5.2, Opus 5.6 and Sonnet
+        # 5.6. Open WebUI lets
         # users edit and regenerate earlier turns, so the pipe opts into
         # dropping invalidated blocks instead. That opt-in (block_binding)
         # only works with adaptive thinking.
         self.PREFIX_BINDING_MODELS = {
             "claude-fable-5-2",
             "claude-fable-5-1",
+            "claude-opus-5-6",
             "claude-opus-5-5",
+            "claude-sonnet-5-6",
             "claude-sonnet-5-5",
             "claude-haiku-5-5",
         }
@@ -496,15 +535,18 @@ class Pipe:
         # Pricing per million tokens (Input / Output)
         # NOTE: _get_pricing matches by substring, so longer model IDs must
         # come first — "claude-fable-5" is a prefix of "claude-fable-5-2" and
-        # "claude-fable-5-1", "claude-opus-5" is a prefix of "claude-opus-5-5"
-        # and "claude-sonnet-5" is a prefix of "claude-sonnet-5-5".
+        # "claude-fable-5-1", "claude-opus-5" is a prefix of "claude-opus-5-6"
+        # and "claude-opus-5-5", and "claude-sonnet-5" is a prefix of
+        # "claude-sonnet-5-6" and "claude-sonnet-5-5".
         self.PRICING = {
             # Claude 5 family
             "claude-fable-5-2": {"input": 8.00, "output": 40.00},
             "claude-fable-5-1": {"input": 10.00, "output": 50.00},
+            "claude-opus-5-6": {"input": 4.00, "output": 20.00},
             "claude-opus-5-5": {"input": 4.00, "output": 20.00},
             "claude-opus-5": {"input": 5.00, "output": 25.00},
             "claude-fable-5": {"input": 10.00, "output": 50.00},
+            "claude-sonnet-5-6": {"input": 2.00, "output": 10.00},
             "claude-sonnet-5-5": {"input": 2.00, "output": 10.00},
             "claude-sonnet-5": {"input": 2.00, "output": 10.00},
             # Prompts of up to 100K tokens; see LONG_PROMPT_PRICING
@@ -542,8 +584,10 @@ class Pipe:
         # Fast mode (`speed: "fast"`) prices. Only models listed here get
         # fast mode from the FAST_MODE valve: Opus 5.5 and Fable 5.2 have it
         # without a beta header or an access request. (Opus 5 and Opus 4.8 are
-        # research previews behind a beta and a waitlist.) Cache multipliers
-        # apply on top of these prices.
+        # research previews behind a beta and a waitlist.) Opus 5.6 is left out
+        # on purpose: the Claude API answers `speed: "fast"` on it with an
+        # error until fast mode launches there. Cache multipliers apply on top
+        # of these prices.
         self.FAST_MODE_PRICING = {
             "claude-fable-5-2": {"input": 16.00, "output": 80.00},
             "claude-opus-5-5": {"input": 8.00, "output": 40.00},
@@ -551,13 +595,15 @@ class Pipe:
 
         # Cache reads cost 0.10x the base input price on every model except
         # Claude Fable 5.2 and 5.1 (0.025x: $0.20 and $0.25 per MTok against
-        # $8 and $10 input prices) and Claude Opus 5.5 and Sonnet 5.5 (0.05x:
-        # $0.20 and $0.10 per MTok against $4 and $2 input prices).
+        # $8 and $10 input prices) and Claude Opus 5.6 / 5.5 and Sonnet 5.6 /
+        # 5.5 (0.05x: $0.20 and $0.10 per MTok against $4 and $2 input prices).
         self.CACHE_READ_MULTIPLIER = 0.10
         self.REDUCED_CACHE_READ_MODELS = {
             "claude-fable-5-2": 0.025,
             "claude-fable-5-1": 0.025,
+            "claude-opus-5-6": 0.05,
             "claude-opus-5-5": 0.05,
+            "claude-sonnet-5-6": 0.05,
             "claude-sonnet-5-5": 0.05,
         }
 
@@ -566,21 +612,23 @@ class Pipe:
 
     def get_anthropic_models(self):
         return [
+            {"id": "claude-opus-5-6", "name": "claude-opus-5-6"},
             {"id": "claude-opus-5-5", "name": "claude-opus-5-5"},
             {"id": "claude-fable-5-2", "name": "claude-fable-5-2"},
-            #{"id": "claude-fable-5-1", "name": "claude-fable-5-1"},
-            #{"id": "claude-opus-5", "name": "claude-opus-5"},
+            # {"id": "claude-fable-5-1", "name": "claude-fable-5-1"},
+            # {"id": "claude-opus-5", "name": "claude-opus-5"},
             # {"id": "claude-fable-5", "name": "claude-fable-5"},
-            {"id": "claude-sonnet-5-5", "name": "claude-sonnet-5-5"},
-            #{"id": "claude-sonnet-5", "name": "claude-sonnet-5"},
+            {"id": "claude-sonnet-5-6", "name": "claude-sonnet-5-6"},
+            # {"id": "claude-sonnet-5-5", "name": "claude-sonnet-5-5"},
+            # {"id": "claude-sonnet-5", "name": "claude-sonnet-5"},
             # {"id": "claude-opus-4-8", "name": "claude-opus-4-8"},
             # {"id": "claude-opus-4-6", "name": "claude-opus-4-6"},
             # {"id": "claude-sonnet-4-6", "name": "claude-sonnet-4-6"},
             {"id": "claude-haiku-5-5", "name": "claude-haiku-5-5"},
-            #{"id": "claude-haiku-4-5-20251001", "name": "claude-haiku-4-5"},
+            # {"id": "claude-haiku-4-5-20251001", "name": "claude-haiku-4-5"},
         ]
 
-    def pipes(self) -> List[dict]:
+    async def pipes(self) -> List[dict]:
         return self.get_anthropic_models()
 
     def supports_capability(self, model_name: str, capability: str) -> bool:
@@ -661,7 +709,10 @@ class Pipe:
         output_cost = (output_tokens / 1_000_000) * pricing["output"]
         web_search_cost = web_search_count * self.WEB_SEARCH_COST
         return round(
-            input_cost + cache_write_cost + cache_read_cost + output_cost
+            input_cost
+            + cache_write_cost
+            + cache_read_cost
+            + output_cost
             + web_search_cost,
             6,
         )
@@ -683,14 +734,18 @@ class Pipe:
     def _refusal_notice(self, stop_details=None) -> str:
         """Build a user-facing notice for a `stop_reason: "refusal"` response.
 
-        Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5 (like Fable 5.1 / Opus 5
-        / Fable 5) run safety classifiers that can decline a request. That
+        Opus 5.6 / Sonnet 5.6 / Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5
+        (like Fable 5.1 / Opus 5 / Fable 5) run safety classifiers that can decline a request. That
         comes back as a successful HTTP 200 with an empty or partial content
         list, so without this the user would just see a blank reply with no
         explanation.
         """
-        category = getattr(stop_details, "category", None)
-        explanation = getattr(stop_details, "explanation", None)
+        # A plain dict on SDK versions that predate the field, such as the
+        # 0.86.0 that Open WebUI installs
+        if not isinstance(stop_details, dict):
+            stop_details = vars(stop_details) if stop_details else {}
+        category = stop_details.get("category")
+        explanation = stop_details.get("explanation")
         detail = f" (category: {category})" if category else ""
         notice = (
             f"\n\n*[Anthropic's safety system declined this request{detail}. "
@@ -1089,6 +1144,19 @@ class Pipe:
                 return client.messages.stream(**params).__enter__()
             raise
 
+    async def _iter_events(self, stream):
+        """The stream's events, waiting for each one off the event loop.
+
+        Opus 5.6 and Sonnet 5.6 send a thinking summary only once the thinking
+        ends. Until then the stream carries nothing but an empty keepalive
+        about once a second, and the pipe has nothing to yield. Waiting for
+        those on the event loop would freeze Open WebUI for every user, for as
+        long as Claude thinks.
+        """
+        events, end = iter(stream), object()
+        while (event := await asyncio.to_thread(next, events, end)) is not end:
+            yield event
+
     def _create_message(self, client, params):
         """Non-streaming request, falling back to standard speed if needed."""
         try:
@@ -1265,14 +1333,19 @@ class Pipe:
         # duplicates a server tool declared above
         server_tool_names = {tool["name"] for tool in tools}
         replaced_tools = set().union(
-            *(self.OWUI_TOOLS_REPLACED_BY.get(name, set()) for name in server_tool_names)
+            *(
+                self.OWUI_TOOLS_REPLACED_BY.get(name, set())
+                for name in server_tool_names
+            )
         )
         owui_tools, tool_names = self._convert_owui_tools(
             body.get("tools"), replaced_tools, server_tool_names
         )
         if owui_tools:
             tools.extend(owui_tools)
-            print(f"Open WebUI tools for {model_name}: {', '.join(tool_names.values())}")
+            print(
+                f"Open WebUI tools for {model_name}: {', '.join(tool_names.values())}"
+            )
 
         # Convert to None if no tools
         tools = tools if tools else None
@@ -1394,6 +1467,14 @@ class Pipe:
             # default (high on Opus 5, medium on Haiku 5.5) applies here.
             params["thinking"] = {"type": "disabled"}
             print(f"Disabling thinking for {model_name} (thinking is on by default)")
+        elif model_name in self.THINKING_OFF_LOW_EFFORT_MODELS:
+            # Opus 5.6 / Sonnet 5.6 reject "disabled" and "between_tools" at
+            # any effort. Thinking stays on, at the lowest effort. `display` is
+            # left at the API default ("omitted"), so no reasoning is shown.
+            params.setdefault("extra_body", {})["output_config"] = {"effort": "low"}
+            print(
+                f"Thinking cannot be disabled on {model_name}; using effort=low instead."
+            )
         elif model_name in self.THINKING_ALWAYS_ON_MODELS:
             # Fable 5.2 / Opus 5.5 / Fable 5.1 / Fable 5 reject `{"type":
             # "disabled"}` at any effort — thinking is always on and the
@@ -1507,7 +1588,9 @@ class Pipe:
         """
         tool_names = tool_names or {}
         try:
-            self.show_code_execution = self._code_execution_declared(params)
+            # Whether code execution blocks are rendered into the chat (only
+            # when the user asked for code execution)
+            show_code_execution = self._code_execution_declared(params)
             # Whether thinking blocks will arrive without readable text:
             # display "omitted" is the API default wherever the pipe doesn't set
             # display itself. Manual (budget) thinking is always summarized, and
@@ -1519,8 +1602,8 @@ class Pipe:
             )
             with self._open_stream(client, params) as stream:
                 # For extended thinking: handle thinking blocks in the stream
-                self.is_thinking = False
-                self.thinking_signature = None
+                is_thinking = False
+                thinking_signature = None
                 thinking_text = ""
                 thinking_shown = False
                 reasoning_blocks = 0
@@ -1530,11 +1613,11 @@ class Pipe:
                 tool_calls = {}
                 stop_reason = None
                 # Track code execution state
-                self.is_code_execution = False
-                self.code_execution_block_index = None
+                is_code_execution = False
+                code_execution_block_index = None
 
-                self.is_code_execution = False
-                self.code_execution_block_index = None
+                is_code_execution = False
+                code_execution_block_index = None
 
                 # Handle streaming events - use a hybrid approach for best compatibility
                 processed_text_via_events = False
@@ -1559,7 +1642,7 @@ class Pipe:
                 current_text_block_index = None
                 current_citations = []
 
-                for event in stream:
+                async for event in self._iter_events(stream):
                     # Handle different event types
                     if hasattr(event, "type"):
                         # Usage tracking
@@ -1594,7 +1677,9 @@ class Pipe:
                             # mid-stream (or before any output) — the stream
                             # ends normally, so surface it explicitly.
                             delta = getattr(event, "delta", None)
-                            stop_reason = getattr(delta, "stop_reason", None) or stop_reason
+                            stop_reason = (
+                                getattr(delta, "stop_reason", None) or stop_reason
+                            )
                             if stop_reason == "refusal":
                                 refused = True
                                 refusal_stop_details = getattr(
@@ -1609,8 +1694,8 @@ class Pipe:
                             and hasattr(event, "content_block")
                             and event.content_block.type == "thinking"
                         ):
-                            self.is_thinking = True
-                            self.thinking_signature = None
+                            is_thinking = True
+                            thinking_signature = None
                             thinking_text = ""
                             thinking_shown = hide_thinking_text
                             if reasoning_blocks:
@@ -1636,7 +1721,8 @@ class Pipe:
                             separator = "\n\n" if reasoning_blocks else ""
                             reasoning_blocks += 1
                             yield self._delta(
-                                reasoning_content=separator + self.REDACTED_THINKING_NOTE,
+                                reasoning_content=separator
+                                + self.REDACTED_THINKING_NOTE,
                                 reasoning_details=[
                                     self._redacted_thinking_detail(
                                         event.content_block.data
@@ -1675,7 +1761,7 @@ class Pipe:
 
                         # Handle thinking content deltas
                         elif (
-                            self.is_thinking
+                            is_thinking
                             and event.type == "content_block_delta"
                             and hasattr(event, "delta")
                             and hasattr(event.delta, "type")
@@ -1694,13 +1780,13 @@ class Pipe:
                                 event.delta, "signature"
                             ):
                                 # Capture signature
-                                if self.thinking_signature is None:
-                                    self.thinking_signature = ""
-                                self.thinking_signature += event.delta.signature
+                                if thinking_signature is None:
+                                    thinking_signature = ""
+                                thinking_signature += event.delta.signature
 
                         # Handle thinking content block end
-                        elif self.is_thinking and event.type == "content_block_stop":
-                            self.is_thinking = False
+                        elif is_thinking and event.type == "content_block_stop":
+                            is_thinking = False
                             if not thinking_shown:
                                 yield self._delta(
                                     reasoning_content=self.THINKING_HIDDEN_NOTE
@@ -1710,15 +1796,15 @@ class Pipe:
                             # Thoughts item. Open WebUI replays it on the
                             # assistant message in later requests, which keeps
                             # the signature out of the reply text entirely.
-                            if self.thinking_signature:
+                            if thinking_signature:
                                 yield self._delta(
                                     reasoning_details=[
                                         self._thinking_detail(
-                                            thinking_text, self.thinking_signature
+                                            thinking_text, thinking_signature
                                         )
                                     ]
                                 )
-                                self.thinking_signature = None
+                                thinking_signature = None
 
                         # Handle any tool use start (web search, code execution, etc.)
                         elif (
@@ -1735,23 +1821,23 @@ class Pipe:
                                 "text_editor_code_execution",
                             )
                             in_tool_usage = (
-                                self.show_code_execution or not is_code_exec_block
+                                show_code_execution or not is_code_exec_block
                             )
                             # Handle code execution specifically
                             if tool_name == "bash_code_execution":
-                                self.is_code_execution = True
-                                self.code_execution_block_index = getattr(
+                                is_code_execution = True
+                                code_execution_block_index = getattr(
                                     event, "index", None
                                 )
-                                if self.show_code_execution:
+                                if show_code_execution:
                                     yield "\n**Bash Command:**\n```bash\n"
 
                             elif tool_name == "text_editor_code_execution":
-                                self.is_code_execution = True
-                                self.code_execution_block_index = getattr(
+                                is_code_execution = True
+                                code_execution_block_index = getattr(
                                     event, "index", None
                                 )
-                                if self.show_code_execution:
+                                if show_code_execution:
                                     yield "\n**File Operation:**\n```\n"
 
                             elif tool_name == "web_fetch":
@@ -1763,7 +1849,7 @@ class Pipe:
 
                         # Handle code execution input deltas
                         elif (
-                            self.is_code_execution
+                            is_code_execution
                             and event.type == "content_block_delta"
                             and hasattr(event, "delta")
                             and event.delta.type == "input_json_delta"
@@ -1774,17 +1860,17 @@ class Pipe:
 
                         # Handle server tool use end (close code block)
                         elif (
-                            self.is_code_execution
+                            is_code_execution
                             and event.type == "content_block_stop"
                             and (
-                                self.code_execution_block_index is None
+                                code_execution_block_index is None
                                 or getattr(event, "index", None)
-                                == self.code_execution_block_index
+                                == code_execution_block_index
                             )
                         ):
-                            self.is_code_execution = False
-                            self.code_execution_block_index = None
-                            if self.show_code_execution:
+                            is_code_execution = False
+                            code_execution_block_index = None
+                            if show_code_execution:
                                 yield "\n```\n"
 
                         # Handle code execution results
@@ -1798,7 +1884,7 @@ class Pipe:
                                 == "text_editor_code_execution_tool_result"
                             )
                         ):
-                            if self.show_code_execution:
+                            if show_code_execution:
                                 yield "\n**Output:**\n```\n"
                                 if hasattr(event.content_block, "content"):
                                     content = event.content_block.content
@@ -1868,7 +1954,7 @@ class Pipe:
                                 event.delta, "text"
                             ):
                                 # Only yield text if we're not in thinking or code execution mode
-                                if not self.is_thinking and not self.is_code_execution:
+                                if not is_thinking and not is_code_execution:
                                     yield event.delta.text
                                     processed_text_via_events = True
 
@@ -1986,9 +2072,7 @@ class Pipe:
                                     sources.append(source["source"])
 
                                 if sources:
-                                    await event_emitter.emit_completion(
-                                        sources=sources
-                                    )
+                                    await event_emitter.emit_completion(sources=sources)
 
                                 # Reset for next block
                                 current_citations = []
@@ -1997,7 +2081,7 @@ class Pipe:
                 # This ensures compatibility if the SDK behavior changes
                 if not processed_text_via_events and hasattr(stream, "text_stream"):
                     for text in stream.text_stream:
-                        if not self.is_thinking and not self.is_code_execution:
+                        if not is_thinking and not is_code_execution:
                             yield text
 
                 if refused:
@@ -2078,7 +2162,9 @@ class Pipe:
         tool_names = tool_names or {}
         try:
             start_time = time.time()
-            self.show_code_execution = self._code_execution_declared(params)
+            # Whether code execution blocks are rendered into the chat (only
+            # when the user asked for code execution)
+            show_code_execution = self._code_execution_declared(params)
             response = self._create_message(client, params)
 
             # A safety classifier may decline the request: HTTP 200 with
@@ -2245,7 +2331,7 @@ class Pipe:
                     elif content_block.type == "server_tool_use":
                         if content_block.name == "bash_code_execution":
                             if (
-                                self.show_code_execution
+                                show_code_execution
                                 and hasattr(content_block, "input")
                                 and "command" in content_block.input
                             ):
@@ -2256,7 +2342,7 @@ class Pipe:
 
                         elif (
                             content_block.name == "text_editor_code_execution"
-                            and self.show_code_execution
+                            and show_code_execution
                         ):
                             if hasattr(content_block, "input"):
                                 cmd = content_block.input.get("command", "")
@@ -2283,7 +2369,7 @@ class Pipe:
                     # Handle code execution results
                     elif (
                         content_block.type == "bash_code_execution_tool_result"
-                        and self.show_code_execution
+                        and show_code_execution
                     ):
                         if hasattr(content_block, "content"):
                             content = content_block.content
@@ -2296,7 +2382,7 @@ class Pipe:
 
                     elif (
                         content_block.type == "text_editor_code_execution_tool_result"
-                        and self.show_code_execution
+                        and show_code_execution
                     ):
                         if hasattr(content_block, "content"):
                             content = content_block.content
